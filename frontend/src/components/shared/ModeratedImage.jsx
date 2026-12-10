@@ -66,7 +66,7 @@ export default function ModeratedImage({
         className={`${sizeClass} object-cover rounded-xl border border-mist dark:border-dusk-line block ${ring}`}
         onError={() => setImgError(true)}
       />
-      {showBadge && outcome && ['flagged', 'blocked'].includes(outcome) && (
+      {showBadge && size !== 'sm' && outcome && ['flagged', 'blocked'].includes(outcome) && (
         <div className="absolute bottom-2 left-2">
           <OutcomeBadge outcome={outcome} />
         </div>

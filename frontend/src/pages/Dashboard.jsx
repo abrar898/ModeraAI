@@ -96,7 +96,26 @@ export default function Dashboard() {
             <Link to="/submit" className="btn-primary inline-flex">Submit images</Link>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <ul className="sm:hidden divide-y divide-mist dark:divide-dusk-line">
+            {recent.map((s) => (
+              <li key={s._id}>
+                <Link to={`/submissions/${s._id}`} className="flex items-center justify-between gap-3 py-3">
+                  <span className="min-w-0">
+                    <span className="block text-sm text-ink/80 dark:text-paper/75">{formatDate(s.createdAt)}</span>
+                    <span className="block text-xs text-ink/45 dark:text-paper/40">
+                      {s.images?.length} image{s.images?.length !== 1 ? 's' : ''}
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <OutcomeBadge outcome={s.overallOutcome} />
+                    <span aria-hidden="true" className="text-ink/30 dark:text-paper/30">›</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-mist dark:border-dusk-line text-left">
@@ -120,6 +139,7 @@ export default function Dashboard() {
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {recent.length > 0 && (

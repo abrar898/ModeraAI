@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api from '../utils/api';
+import { apiUrl } from '../utils/config';
 
 /** Normalize MongoDB id objects / strings for API paths. */
 export function normalizeId(id) {
@@ -74,10 +75,7 @@ export function useAdminImageUrl(submissionId, imageIndex) {
   return { url, loading, error };
 }
 
-/** Resolve user-facing image src (relative /api paths work via dev proxy). */
+/** Resolve user-facing image src (API-relative paths are prefixed with the API origin). */
 export function resolveImageSrc(imageUrl) {
-  if (!imageUrl) return null;
-  if (imageUrl.startsWith('blob:') || imageUrl.startsWith('http')) return imageUrl;
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}${imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`}`;
+  return apiUrl(imageUrl);
 }

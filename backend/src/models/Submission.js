@@ -31,6 +31,8 @@ const imageSchema = new mongoose.Schema({
   // Legacy inline buffer storage (used when S3 is not configured).
   // When s3Key is set this field is omitted from saves to keep documents small.
   data: { type: Buffer, default: null },
+  // Image bytes stored in the ImageBlob collection (MongoDB mode).
+  blob: { type: mongoose.Schema.Types.ObjectId, ref: 'ImageBlob', default: null },
   verdict: verdictSchema,
   appeal: { type: mongoose.Schema.Types.ObjectId, ref: 'Appeal', default: null },
 });

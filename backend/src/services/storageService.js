@@ -1,6 +1,7 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'crypto';
+import ImageBlob from '../models/ImageBlob.js';
 
 // S3_ENABLED is a function (not a constant) so it reads process.env at
 // call-time, after dotenv has loaded — same fix as moderationService.
@@ -77,4 +78,23 @@ export async function deleteImage(key) {
   await getS3Client().send(
     new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key })
   );
+}
+
+/** Store image bytes in MongoDB (used when S3 is not configured). Returns the blob id. */
+export async function saveImageBlob(buffer, mimetype) {
+  const blob = await ImageBlob.create({ data: buffer, mimetype });
+  return blob._id;
+}
+
+export async function deleteImageBlobs(ids) {
+  if (ids.length) await ImageBlob.deleteMany({ _id: { $in: ids } });
+}
+
+/** Bytes for an image stored in MongoDB: the blob collection, or the legacy inline field. */
+export async function loadImageBytes(image) {
+  if (image.blob) {
+    const blob = await ImageBlob.findById(image.blob);
+    return blob ? { data: blob.data, mimetype: blob.mimetype } : null;
+  }
+  return image.data ? { data: image.data, mimetype: image.mimetype } : null;
 }

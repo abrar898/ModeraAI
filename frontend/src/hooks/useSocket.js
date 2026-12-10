@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { SOCKET_URL } from '../utils/config';
 import { useAuth } from '../context/AuthContext';
 
-function getSocketUrl() {
-  if (process.env.REACT_APP_SOCKET_URL) return process.env.REACT_APP_SOCKET_URL;
-  // Dev frontend runs on :3000, Socket.io server on :5000 — connect directly
-  if (process.env.NODE_ENV === 'development') return 'http://localhost:5000';
-  return undefined;
-}
 
 export default function useSocket(onEvent) {
   const { user, loading } = useAuth();
@@ -27,7 +22,7 @@ export default function useSocket(onEvent) {
 
     setError(null);
 
-    const socket = io(getSocketUrl(), {
+    const socket = io(SOCKET_URL, {
       auth: { token },
       path: '/socket.io',
       transports: ['websocket', 'polling'],

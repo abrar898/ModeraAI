@@ -70,15 +70,15 @@ function makePeakDot(data, dataKey, accent) {
   const maxVal = data.length ? Math.max(...data.map((d) => d[dataKey])) : null;
   let drawn = false;
   return (props) => {
-    const { cx, cy, payload } = props;
+    const { cx, cy, payload, index } = props;
     if (drawn || payload[dataKey] !== maxVal || cx == null || cy == null) {
-      return <circle cx={cx} cy={cy} r={0} fill="none" />;
+      return <circle key={`dot-${index}`} cx={cx} cy={cy} r={0} fill="none" />;
     }
     drawn = true;
     const label = String(maxVal);
     const labelWidth = Math.max(34, label.length * 7 + 16);
     return (
-      <g>
+      <g key={`dot-${index}`}>
         <circle cx={cx} cy={cy} r={4} fill={accent} stroke="white" strokeWidth={1.5} />
         <g transform={`translate(${cx - labelWidth / 2}, ${cy - 34})`}>
           <rect width={labelWidth} height={22} rx={11} fill={accent} />
@@ -304,7 +304,7 @@ export default function AdminOverview() {
       </div>
 
       {/* ── Recent activity tables ──────────────────────────────────── */}
-      <div className="grid lg:grid-cols-2 gap-5 sm:gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 [&>*]:min-w-0">
         <div className="card !p-5 sm:!p-6 lg:!p-7">
           <div className="flex items-center justify-between mb-5 sm:mb-6 gap-2">
             <h2 className="font-display font-semibold text-lg text-ink dark:text-paper">Recent registrations</h2>

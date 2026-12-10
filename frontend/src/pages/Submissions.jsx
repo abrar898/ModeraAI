@@ -43,9 +43,10 @@ export default function Submissions() {
         {/* Filter bar — all controls sized to their content and wrapped in
             a single flex row; only wraps to a new line if the viewport is
             too narrow to fit everything (handled by flex-wrap). */}
-        <div className="flex flex-wrap items-center gap-2 mb-5">
+        <div className="grid grid-cols-2 gap-2 mb-5 sm:flex sm:flex-wrap sm:items-center">
           <select
-            className="form-input w-auto"
+            aria-label="Filter by outcome"
+            className="form-input sm:w-auto"
             value={filters.outcome}
             onChange={(e) => setFilter('outcome', e.target.value)}
           >
@@ -57,7 +58,8 @@ export default function Submissions() {
           </select>
 
           <select
-            className="form-input w-auto"
+            aria-label="Filter by category"
+            className="form-input sm:w-auto"
             value={filters.category}
             onChange={(e) => setFilter('category', e.target.value)}
           >
@@ -69,21 +71,23 @@ export default function Submissions() {
 
           <input
             type="date"
-            className="form-input w-auto text-sm"
+            aria-label="From date"
+            className="form-input sm:w-auto text-sm"
             value={filters.from}
             onChange={(e) => setFilter('from', e.target.value)}
           />
           <span className="text-ink/35 text-xs hidden sm:inline">to</span>
           <input
             type="date"
-            className="form-input w-auto text-sm"
+            aria-label="To date"
+            className="form-input sm:w-auto text-sm"
             value={filters.to}
             onChange={(e) => setFilter('to', e.target.value)}
           />
 
           {hasFilters && <button className="btn-secondary btn-sm" onClick={clearFilters}>Clear</button>}
 
-          <span className="text-sm text-ink/40 dark:text-paper/35 sm:ml-auto">{data.total} total</span>
+          <span className="col-span-2 text-sm text-ink/40 dark:text-paper/35 sm:ml-auto">{data.total} total</span>
         </div>
 
         {loading ? (

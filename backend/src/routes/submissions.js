@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import Submission from '../models/Submission.js';
 import Policy from '../models/Policy.js';
 import Appeal from '../models/Appeal.js';
@@ -9,7 +10,7 @@ import { submissionLimiter } from '../middleware/rateLimiter.js';
 import { validateQuery } from '../middleware/validate.js';
 import { submissionQuerySchema } from '../validation/schemas.js';
 import { moderateImage } from '../services/moderationService.js';
-import { uploadImage, getImageUrl, deleteImage, S3_ENABLED } from '../services/storageService.js';
+import { uploadImage, getImageUrl, deleteImage, S3_ENABLED, saveImageBlob, deleteImageBlobs, loadImageBytes } from '../services/storageService.js';
 import { logAudit } from '../services/auditService.js';
 import { updateUserReputation } from '../services/reputationService.js';
 import { emitSubmissionProcessed } from '../socket.js';
@@ -25,7 +26,7 @@ const upload = multer({
   },
 });
 
-const IMAGE_SECRET = () => process.env.IMAGE_TOKEN_SECRET || process.env.JWT_SECRET || 'fallback-secret';
+const IMAGE_SECRET = () => process.env.IMAGE_TOKEN_SECRET || process.env.JWT_SECRET;
 
 export function signImageToken(submissionId, imageIndex) {
   const expiresAt = Date.now() + 60 * 60 * 1000;
@@ -62,7 +63,7 @@ async function buildImageUrl(submission, idx) {
 
 /** Build a signed image URL for a submission + index (used by appeals, admin, etc.) */
 export async function buildImageUrlForIndex(submissionId, imageIndex) {
-  const submission = await Submission.findById(submissionId);
+  const submission = await Submission.findById(submissionId).select('-images.data').lean();
   if (!submission?.images?.[imageIndex]) return null;
   return buildImageUrl(submission, imageIndex);
 }
@@ -92,22 +93,26 @@ router.post('/', authenticate, submissionLimiter, upload.array('images', 10), as
 
   const startTime = Date.now();
   const s3Keys = [];
+  const blobIds = [];
 
   try {
     const processedImages = await Promise.all(
       req.files.map(async (file) => {
-        const [result, s3Key] = await Promise.all([
+        const useS3 = S3_ENABLED();
+        const [result, s3Key, blobId] = await Promise.all([
           moderateImage(file.buffer, file.mimetype, activePolicy),
-          S3_ENABLED() ? uploadImage(file.buffer, file.mimetype, file.originalname) : Promise.resolve(null),
+          useS3 ? uploadImage(file.buffer, file.mimetype, file.originalname) : Promise.resolve(null),
+          useS3 ? Promise.resolve(null) : saveImageBlob(file.buffer, file.mimetype),
         ]);
         if (s3Key) s3Keys.push(s3Key);
+        if (blobId) blobIds.push(blobId);
         return {
           filename: `${Date.now()}-${file.originalname}`,
           originalName: file.originalname,
           mimetype: file.mimetype,
           size: file.size,
           s3Key: s3Key || null,
-          data: S3_ENABLED() ? null : file.buffer,
+          blob: blobId,
           verdict: {
             outcome: result.outcome,
             categoryResults: result.categoryResults,
@@ -162,7 +167,7 @@ router.post('/', authenticate, submissionLimiter, upload.array('images', 10), as
 
     res.status(201).json(safe);
   } catch (err) {
-    await Promise.all(s3Keys.map(deleteImage));
+    await Promise.all([...s3Keys.map(deleteImage), deleteImageBlobs(blobIds)]);
     throw err;
   }
 });
@@ -185,6 +190,7 @@ router.get('/', authenticate, validateQuery(submissionQuerySchema), async (req, 
     .sort({ createdAt: -1 })
     .skip((page - 1) * limit)
     .limit(Number(limit))
+    .select('-images.data')
     .populate('user', 'username email reputationScore')
     .lean();
 
@@ -196,7 +202,7 @@ router.get('/', authenticate, validateQuery(submissionQuerySchema), async (req, 
   const enriched = await Promise.all(
     submissions.map(async (s) => {
       const sub = sanitizeSubmission(s);
-      const doc = await Submission.findById(s._id);
+      const doc = s;
       sub.images = await Promise.all(
         sub.images.map(async (img, idx) => {
           const appeal = appeals.find(
@@ -215,7 +221,11 @@ router.get('/', authenticate, validateQuery(submissionQuerySchema), async (req, 
 
 // GET /api/submissions/:id
 router.get('/:id', authenticate, async (req, res) => {
-  const submission = await Submission.findById(req.params.id).populate('user', 'username email reputationScore').lean();
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Submission not found' });
+  const submission = await Submission.findById(req.params.id)
+    .select('-images.data')
+    .populate('user', 'username email reputationScore')
+    .lean();
   if (!submission) return res.status(404).json({ message: 'Submission not found' });
   if (req.user.role !== 'admin' && submission.user._id.toString() !== req.user._id.toString()) {
     return res.status(403).json({ message: 'Access denied' });
@@ -225,7 +235,7 @@ router.get('/:id', authenticate, async (req, res) => {
     .populate('reviewedBy', 'username')
     .lean();
 
-  const doc = await Submission.findById(req.params.id);
+  const doc = submission;
   const safe = sanitizeSubmission(submission);
   safe.images = await Promise.all(
     safe.images.map(async (img, idx) => ({
@@ -253,16 +263,17 @@ router.get('/:id/images/:index', async (req, res) => {
   if (!submission) return res.status(404).json({ message: 'Not found' });
 
   const image = submission.images[idx];
-  if (!image || !image.data) return res.status(404).json({ message: 'Image not found' });
+  const bytes = image && (await loadImageBytes(image));
+  if (!bytes) return res.status(404).json({ message: 'Image not found' });
 
-  res.set('Content-Type', image.mimetype);
+  res.set('Content-Type', bytes.mimetype);
   res.set('Cache-Control', 'private, max-age=3600');
-  res.send(image.data);
+  res.send(bytes.data);
 });
 
 function sanitizeSubmission(sub) {
   const s = { ...sub };
-  s.images = (s.images || []).map(({ data, s3Key, ...rest }) => rest);
+  s.images = (s.images || []).map(({ data, s3Key, blob, ...rest }) => rest);
   return s;
 }
 

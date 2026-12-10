@@ -9,14 +9,32 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     const token = localStorage.getItem('token');
-    if (token) {
-      api.get('/auth/me')
-        .then((res) => setUser(res.data.user))
-        .catch(() => localStorage.removeItem('token'))
-        .finally(() => setLoading(false));
-    } else {
+    if (!token) {
       setLoading(false);
+      return undefined;
     }
+    let cancelled = false;
+    // Retry while the API is unreachable (e.g. a sleeping free-tier server is waking up);
+    // only a 401 means the token is bad.
+    const load = async (attempt = 0) => {
+      try {
+        const res = await api.get('/auth/me');
+        if (!cancelled) setUser(res.data.user);
+      } catch (err) {
+        if (err.response?.status === 401) {
+          localStorage.removeItem('token');
+        } else if (attempt < 4 && !cancelled) {
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          return load(attempt + 1);
+        }
+      }
+      if (!cancelled) setLoading(false);
+      return undefined;
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const login = async (email, password) => {

@@ -18,7 +18,7 @@ function EyeIcon({ open }) {
   );
 }
 
-export default function PasswordField({ value, onChange, placeholder, required, minLength, id = 'password' }) {
+export default function PasswordField({ value, onChange, placeholder, required, minLength, id = 'password', autoComplete }) {
   const [show, setShow] = useState(false);
 
   return (
@@ -28,6 +28,7 @@ export default function PasswordField({ value, onChange, placeholder, required, 
         type={show ? 'text' : 'password'}
         className="form-input pr-11"
         placeholder={placeholder}
+        autoComplete={autoComplete}
         value={value}
         onChange={onChange}
         required={required}

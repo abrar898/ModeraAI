@@ -5,12 +5,14 @@ import User from '../models/User.js';
 import { authenticate, requireAdmin } from '../middleware/auth.js';
 import { validate, validateQuery } from '../middleware/validate.js';
 import { verdictOverrideSchema, userStatusSchema, adminUsersQuerySchema } from '../validation/schemas.js';
-import { getImageUrl, S3_ENABLED } from '../services/storageService.js';
+import { getImageUrl, S3_ENABLED, loadImageBytes } from '../services/storageService.js';
 import { verifyImageToken, signImageToken } from './submissions.js';
 import { logAudit } from '../services/auditService.js';
 import { getReputationTier } from '../services/reputationService.js';
 
 const router = express.Router();
+
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const OVERVIEW_CACHE_MS = 15_000;
 let overviewCache = { at: 0, data: null };
@@ -291,8 +293,8 @@ router.get('/submissions', authenticate, requireAdmin, async (req, res) => {
     // Resolve user IDs matching the search term, then filter submissions by those IDs
     const users = await User.find({
       $or: [
-        { username: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
+        { username: { $regex: escapeRegex(search), $options: 'i' } },
+        { email: { $regex: escapeRegex(search), $options: 'i' } },
       ],
     }).select('_id');
     filter.user = { $in: users.map((u) => u._id) };
@@ -302,13 +304,14 @@ router.get('/submissions', authenticate, requireAdmin, async (req, res) => {
     .sort({ createdAt: -1 })
     .skip((page - 1) * limit)
     .limit(Number(limit))
+    .select('-images.data')
     .populate('user', 'username email')
     .lean();
 
   const total = await Submission.countDocuments(filter);
 
   const safe = submissions.map((s) => {
-    s.images = s.images.map(({ data, s3Key, ...rest }) => rest);
+    s.images = s.images.map(({ data, s3Key, blob, ...rest }) => rest);
     return s;
   });
 
@@ -331,10 +334,11 @@ router.get('/submissions/:id/images/:index', authenticate, requireAdmin, async (
     return res.redirect(302, url);
   }
 
-  if (!image.data) return res.status(404).json({ message: 'Image data not found' });
-  res.set('Content-Type', image.mimetype);
+  const bytes = await loadImageBytes(image);
+  if (!bytes) return res.status(404).json({ message: 'Image data not found' });
+  res.set('Content-Type', bytes.mimetype);
   res.set('Cache-Control', 'private, max-age=3600');
-  res.send(image.data);
+  res.send(bytes.data);
 });
 
 // GET /api/admin/submissions/:id/images/:index/token – get a signed image token for admin
@@ -391,7 +395,7 @@ router.patch('/submissions/:id/images/:index/override', authenticate, requireAdm
   });
 
   const updated = await Submission.findById(submission._id).populate('user', 'username email').lean();
-  updated.images = updated.images.map(({ data, s3Key, ...rest }) => rest);
+  updated.images = updated.images.map(({ data, s3Key, blob, ...rest }) => rest);
   res.json(updated);
 });
 
@@ -402,8 +406,8 @@ router.get('/users', authenticate, requireAdmin, validateQuery(adminUsersQuerySc
 
   if (search) {
     filter.$or = [
-      { username: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
+      { username: { $regex: escapeRegex(search), $options: 'i' } },
+      { email: { $regex: escapeRegex(search), $options: 'i' } },
     ];
   }
   if (role) filter.role = role;
@@ -426,8 +430,8 @@ router.get('/users/export', authenticate, requireAdmin, validateQuery(adminUsers
 
   if (search) {
     filter.$or = [
-      { username: { $regex: search, $options: 'i' } },
-      { email: { $regex: search, $options: 'i' } },
+      { username: { $regex: escapeRegex(search), $options: 'i' } },
+      { email: { $regex: escapeRegex(search), $options: 'i' } },
     ];
   }
   if (role) filter.role = role;

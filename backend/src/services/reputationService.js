@@ -7,19 +7,37 @@ const OUTCOME_DELTAS = {
   mixed: { reputation: -2, stat: 'flaggedCount' },
 };
 
+const clampScore = (expr) => ({ $min: [200, { $max: [0, expr] }] });
+
 export async function updateUserReputation(userId, overallOutcome) {
   const delta = OUTCOME_DELTAS[overallOutcome];
   if (!delta) return;
 
-  const update = {
-    $inc: {
-      reputationScore: delta.reputation,
-      totalSubmissions: 1,
-      [delta.stat]: 1,
+  // Pipeline update so the score stays within the schema's 0-200 range ($inc skips validators).
+  await User.updateOne({ _id: userId }, [
+    {
+      $set: {
+        reputationScore: clampScore({ $add: [{ $ifNull: ['$reputationScore', 100] }, delta.reputation] }),
+        totalSubmissions: { $add: [{ $ifNull: ['$totalSubmissions', 0] }, 1] },
+        [delta.stat]: { $add: [{ $ifNull: [`$${delta.stat}`, 0] }, 1] },
+      },
     },
-  };
+  ]);
+}
 
-  await User.findByIdAndUpdate(userId, update);
+/** Give back the penalty for an image whose verdict was overturned on appeal. */
+export async function restoreReputation(userId, originalOutcome) {
+  const delta = OUTCOME_DELTAS[originalOutcome];
+  if (!delta || delta.reputation >= 0) return;
+  await User.updateOne({ _id: userId }, [
+    {
+      $set: {
+        reputationScore: clampScore({ $add: [{ $ifNull: ['$reputationScore', 100] }, -delta.reputation] }),
+        [delta.stat]: { $max: [0, { $subtract: [{ $ifNull: [`$${delta.stat}`, 0] }, 1] }] },
+        approvedCount: { $add: [{ $ifNull: ['$approvedCount', 0] }, 1] },
+      },
+    },
+  ]);
 }
 
 export function getReputationTier(score) {

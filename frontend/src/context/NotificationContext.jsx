@@ -1,16 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
+import { SOCKET_URL } from '../utils/config';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import api from '../utils/api';
 
 const NotificationContext = createContext(null);
 
-function getSocketUrl() {
-  if (process.env.REACT_APP_SOCKET_URL) return process.env.REACT_APP_SOCKET_URL;
-  if (process.env.NODE_ENV === 'development') return 'http://localhost:5000';
-  return undefined;
-}
 
 export function NotificationProvider({ children }) {
   const { user, loading: authLoading } = useAuth();
@@ -47,7 +43,7 @@ export function NotificationProvider({ children }) {
     const token = localStorage.getItem('token');
     if (!token) return;
 
-    const socket = io(getSocketUrl(), {
+    const socket = io(SOCKET_URL, {
       auth: { token },
       path: '/socket.io',
       transports: ['websocket', 'polling'],

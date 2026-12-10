@@ -19,6 +19,16 @@ export const submissionLimiter = rateLimit({
   },
 });
 
+// Login / register: 20 attempts per 15 minutes per IP.
+export const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  message: { message: 'Too many attempts. Please wait a few minutes and try again.' },
+});
+
 // Looser limiter for read endpoints (listing, detail views) — prevents scraping
 // but doesn't block normal browsing.
 export const readLimiter = rateLimit({

@@ -16,11 +16,42 @@ function getGeminiClient() {
   return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 }
 
-// Vision-capable model on Groq's free tier. See https://console.groq.com/docs/vision
-const GROQ_VISION_MODEL = 'meta-llama/llama-4-scout-17b-16e-instruct';
-// Vision-capable model on Gemini's free tier, via the current @google/genai SDK.
-// See https://ai.google.dev/gemini-api/docs/models
-const GEMINI_VISION_MODEL = 'gemini-2.0-flash';
+// Vision-capable models. Override with GROQ_MODEL / GEMINI_MODEL when a provider retires one.
+// See https://console.groq.com/docs/vision and https://ai.google.dev/gemini-api/docs/models
+const GROQ_VISION_MODEL = () => process.env.GROQ_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct';
+const GEMINI_VISION_MODEL = () => process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const AI_TIMEOUT_MS = 45_000;
+
+/** Names of the AI providers that have an API key configured, in the order they are tried. */
+export function aiProviders() {
+  return [process.env.GROQ_API_KEY && 'Groq', process.env.GEMINI_API_KEY && 'Gemini'].filter(Boolean);
+}
+
+function withTimeout(promise, name) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${name} timed out`)), AI_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Models sometimes wrap JSON in prose or code fences; pull out the results array. */
+function parseResults(text, name) {
+  if (!text) throw new Error(`Empty response from ${name}`);
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  const parsed = JSON.parse(start >= 0 ? text.slice(start, end + 1) : text);
+  const results = Array.isArray(parsed) ? parsed : parsed.results;
+  if (!Array.isArray(results)) throw new Error(`${name} returned no results array`);
+  return results.map((r) => ({
+    category: String(r.category || '').trim(),
+    detected: r.detected === true || r.detected === 'true',
+    confidence: Math.max(0, Math.min(100, Math.round(Number(r.confidence) || 0))),
+    reasoning: String(r.reasoning || '').slice(0, 500),
+  }));
+}
 
 function buildPrompt(enabledCategories) {
   const categoryList = enabledCategories
@@ -38,7 +69,7 @@ async function callGroq(prompt, base64Image, mimetype) {
   if (!groqClient) throw new Error('GROQ_API_KEY not configured');
 
   const response = await groqClient.chat.completions.create({
-    model: GROQ_VISION_MODEL,
+    model: GROQ_VISION_MODEL(),
     max_completion_tokens: 1024,
     temperature: 0.2,
     response_format: { type: 'json_object' },
@@ -53,9 +84,7 @@ async function callGroq(prompt, base64Image, mimetype) {
     ],
   });
 
-  const text = response.choices?.[0]?.message?.content?.trim();
-  if (!text) throw new Error('Empty response from Groq');
-  return JSON.parse(text).results;
+  return parseResults(response.choices?.[0]?.message?.content?.trim(), 'Groq');
 }
 
 /**
@@ -66,7 +95,7 @@ async function callGemini(prompt, base64Image, mimetype) {
   if (!geminiClient) throw new Error('GEMINI_API_KEY not configured');
 
   const response = await geminiClient.models.generateContent({
-    model: GEMINI_VISION_MODEL,
+    model: GEMINI_VISION_MODEL(),
     contents: [
       {
         role: 'user',
@@ -82,9 +111,7 @@ async function callGemini(prompt, base64Image, mimetype) {
     },
   });
 
-  const text = response.text?.trim();
-  if (!text) throw new Error('Empty response from Gemini');
-  return JSON.parse(text).results;
+  return parseResults(response.text?.trim(), 'Gemini');
 }
 
 export const moderateImage = async (imageBuffer, mimetype, activePolicy) => {
@@ -101,9 +128,9 @@ export const moderateImage = async (imageBuffer, mimetype, activePolicy) => {
   // limit, timeout, malformed output — fall back to Gemini (secondary, free
   // tier) before giving up and flagging for manual review.
   const providers = [
-    { name: 'Groq', call: () => callGroq(prompt, base64Image, mimetype) },
-    { name: 'Gemini', call: () => callGemini(prompt, base64Image, mimetype) },
-  ];
+    { name: 'Groq', call: () => withTimeout(callGroq(prompt, base64Image, mimetype), 'Groq') },
+    { name: 'Gemini', call: () => withTimeout(callGemini(prompt, base64Image, mimetype), 'Gemini') },
+  ].filter((p) => aiProviders().includes(p.name));
 
   let lastError;
   for (const provider of providers) {
@@ -117,15 +144,19 @@ export const moderateImage = async (imageBuffer, mimetype, activePolicy) => {
     }
   }
 
-  console.error('All AI providers failed:', lastError?.message);
+  const reason = providers.length
+    ? 'AI analysis failed – flagged for manual review.'
+    : 'No AI provider is configured – flagged for manual review.';
+  if (providers.length) console.error('All AI providers failed:', lastError?.message);
   // Fail safe: flag for manual review rather than silently approving or crashing.
   return {
     outcome: 'flagged',
-    categoryResults: enabledCategories.map((cp) => ({
+    aiProvider: null,
+    categoryResults: activePolicy.categories.map((cp) => ({
       category: cp.category,
       detected: false,
       confidence: 0,
-      reasoning: 'AI analysis unavailable – flagged for manual review.',
+      reasoning: cp.enabled ? reason : 'Category disabled.',
       meetsThreshold: false,
     })),
   };

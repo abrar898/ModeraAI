@@ -10,12 +10,12 @@ A live landing page introduces the product with a GSAP-animated scan visual and 
 
 | Layer         | Technology |
 |---------------|------------|
-| Frontend      | React 18, Tailwind CSS, GSAP + ScrollTrigger, React Router 6, Recharts, react-dropzone |
+| Frontend      | React 18, Vite, Tailwind CSS, GSAP + ScrollTrigger, React Router 6, Recharts, react-dropzone |
 | Backend       | Node.js, Express, Mongoose, Socket.io, Zod |
-| Database      | MongoDB Atlas (cloud) |
+| Database      | MongoDB Atlas (cloud); images in MongoDB or any S3-compatible bucket |
 | AI Moderation | Groq (primary) with Gemini (fallback) — both free vision-language model APIs |
 | Auth          | JWT + bcrypt |
-| Containers    | Docker, docker-compose, Nginx (frontend reverse proxy) |
+| Hosting       | Render (API) + Vercel (frontend), or Docker Compose |
 
 ---
 
@@ -108,7 +108,7 @@ content-moderation/
 │   │   ├── services/auditService.js        # Audit log writes + CSV helpers
 │   │   ├── services/reputationService.js   # User reputation scoring
 │   │   ├── socket.js                       # Real-time event emitters
-│   │   ├── seed.js                         # creates initial admin + default policy
+│   │   ├── seed.js                         # optional: create an admin from SEED_ADMIN_* env vars
 │   │   └── index.js                        # app entry point
 │   ├── Dockerfile
 │   └── package.json
@@ -153,66 +153,70 @@ content-moderation/
 
 ---
 
-## Setup & Run (Docker — recommended)
+## Demo accounts
 
-1. From the **project root** (not `frontend/` or `backend/`), copy the environment file and fill in your real values:
+Every time the API starts (unless `SEED_DEMO=false`) it makes sure these exist, re-activates them and resets their password, so the live demo always works:
 
-   ```bash
-   cp .env.example .env
-   ```
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@moderaai.dev` | `demo1234` |
+| User | `demo@moderaai.dev` | `demo1234` |
 
-   Edit `.env`:
-   ```
-   MONGODB_URI=mongodb+srv://youruser:yourpass@yourcluster.mongodb.net/content-moderation?retryWrites=true&w=majority
-   JWT_SECRET=some_long_random_string
-   GROQ_API_KEY=gsk_...
-   GEMINI_API_KEY=AIza...
-   FRONTEND_URL=http://localhost:3000
-   ```
+The demo user starts with six sample submissions (approved, flagged and blocked) and one open appeal, so the dashboards and the admin queue have something in them. The login page has one-click buttons for both accounts.
 
-2. Build and start everything with one command:
-
-   ```bash
-   docker-compose up --build
-   ```
-
-   This starts:
-   - **backend** on `http://localhost:5000`
-   - **frontend** (Nginx-served React build, proxying `/api` to backend) on `http://localhost:3000`
-
-3. **Seed an admin account** (one-time, in a separate terminal while containers are running):
-
-   ```bash
-   docker-compose exec backend node src/seed.js
-   ```
-
-   This creates:
-   - Admin login: `admin@moderaai.com` / `admin123456` (change after first login)
-   - A default policy (v1) with all 6 categories enabled, 70% confidence threshold, "Flag for Review" enforcement.
-
-   Override the seeded admin credentials with `SEED_ADMIN_EMAIL`, `SEED_ADMIN_USERNAME`, and `SEED_ADMIN_PASSWORD` env vars before running the seed command if you'd like.
-
-4. Open `http://localhost:3000` — you'll land on the marketing homepage. Register a regular account to try the submission flow, or sign in as the seeded admin.
+On first boot the API also creates the default policy (all six categories at 70% confidence; violence and extremism auto-block, the rest go to review).
 
 ---
 
-## Setup & Run (Manual / local development)
+## Deploy (Render + Vercel)
+
+### 1. MongoDB Atlas
+Create a free cluster and a database user, allow `0.0.0.0/0` under Network Access, and copy the connection string with a database name, e.g. `.../moderaai?retryWrites=true&w=majority`.
+
+### 2. API on Render
+New → **Blueprint** → pick this repo. `render.yaml` creates the `moderaai-api` web service from `backend/` and generates `JWT_SECRET` and `IMAGE_TOKEN_SECRET`. Fill in:
+
+| Variable | Value |
+|---|---|
+| `MONGODB_URI` | Atlas connection string |
+| `FRONTEND_URL` | Your Vercel URL, e.g. `https://moderaai.vercel.app` (comma-separate several) |
+| `GROQ_API_KEY` | From [console.groq.com/keys](https://console.groq.com/keys) |
+| `GEMINI_API_KEY` | From [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
+| `RESEND_API_KEY` | Optional, for appeal emails |
+
+Check `https://<service>.onrender.com/api/health` — it reports the database, which AI providers are configured, and where images are stored.
+
+### 3. Frontend on Vercel
+Import the repo, set **Root Directory** to `frontend`, and add `VITE_API_URL=https://<service>.onrender.com`. `frontend/vercel.json` handles client-side routing.
+
+### Notes
+- Free Render services sleep when idle. The first request after a while takes up to a minute; the login page says so if it's slow.
+- Without S3 settings, images are stored in MongoDB (one document per image). Atlas's free 512 MB is plenty for a demo; set the `S3_*` variables (AWS S3, Cloudflare R2, MinIO) for real use.
+- If a provider retires a model, set `GROQ_MODEL` or `GEMINI_MODEL` instead of changing code.
+- Without any AI key every upload is flagged for manual review, so the full flow still works.
+
+---
+
+## Run locally
+
+Needs Node 20+ and MongoDB (local or Atlas).
 
 **Backend:**
 ```bash
 cd backend
-cp .env.example .env   # fill in MONGODB_URI, JWT_SECRET, GROQ_API_KEY, GEMINI_API_KEY
+cp .env.example .env   # MONGODB_URI, JWT_SECRET, GROQ_API_KEY and/or GEMINI_API_KEY
 npm install
-npm run dev             # nodemon, http://localhost:5000
-node src/seed.js        # one-time: create admin + default policy
+npm run dev            # http://localhost:5000
 ```
 
 **Frontend:**
 ```bash
 cd frontend
 npm install
-npm start                # http://localhost:3000, proxies /api to localhost:5000
+npm run dev            # http://localhost:3000, proxies /api and /socket.io to localhost:5000
 ```
+
+**Docker:** `cp .env.example .env`, fill it in, then `docker-compose up --build` (frontend on :3000, backend on :5000).
 
 ---
 
@@ -221,15 +225,22 @@ npm start                # http://localhost:3000, proxies /api to localhost:5000
 ### Backend (`backend/.env`)
 | Variable | Description |
 |---|---|
-| `MONGODB_URI` | MongoDB Atlas connection string (includes db name) |
-| `JWT_SECRET` | Secret for signing auth tokens |
-| `GROQ_API_KEY` | Free Groq API key, used as the primary image-screening provider |
-| `GEMINI_API_KEY` | Free Gemini API key, used as an automatic fallback if Groq fails or rate-limits |
+| `MONGODB_URI` | MongoDB connection string (includes db name). Required in production. |
+| `JWT_SECRET` | Secret for signing auth tokens. Required in production. |
+| `IMAGE_TOKEN_SECRET` | Optional separate secret for short-lived image links (defaults to `JWT_SECRET`) |
+| `GROQ_API_KEY` | Primary image-screening provider |
+| `GEMINI_API_KEY` | Fallback provider if Groq fails or rate-limits |
+| `GROQ_MODEL`, `GEMINI_MODEL` | Optional model overrides |
+| `FRONTEND_URL` | Allowed CORS origin(s), comma-separated |
+| `SEED_DEMO` | `false` to skip creating the demo accounts |
+| `S3_BUCKET`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_ENDPOINT` | Optional S3-compatible image storage |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Optional appeal-resolution emails |
 | `PORT` | Backend port (default 5000) |
-| `FRONTEND_URL` | Allowed CORS origin |
 
-### Root (`.env`, used by `docker-compose.yml`)
-Same five variables (`MONGODB_URI`, `JWT_SECRET`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `FRONTEND_URL`) are passed into the backend container. **This is the file `cp .env.example .env` should target** when using Docker — run that command from the project root, not from inside `frontend/` or `backend/`.
+### Frontend (`frontend/.env`)
+| Variable | Description |
+|---|---|
+| `VITE_API_URL` | API origin in production, e.g. `https://moderaai-api.onrender.com`. Leave empty in development. |
 
 ---
 

@@ -5,6 +5,7 @@ import { authenticate } from '../middleware/auth.js';
 import { validate } from '../middleware/validate.js';
 import { registerSchema, loginSchema } from '../validation/schemas.js';
 import { getReputationTier } from '../services/reputationService.js';
+import { authLimiter } from '../middleware/rateLimiter.js';
 
 const router = express.Router();
 
@@ -20,9 +21,9 @@ function enrichUser(user) {
 }
 
 // POST /api/auth/register
-router.post('/register', validate(registerSchema), async (req, res) => {
+router.post('/register', authLimiter, validate(registerSchema), async (req, res) => {
   const { username, email, password } = req.body;
-  const exists = await User.findOne({ $or: [{ email }, { username }] });
+  const exists = await User.findOne({ $or: [{ email: email.toLowerCase() }, { username }] });
   if (exists) {
     return res.status(409).json({ message: 'Email or username already taken' });
   }
@@ -32,9 +33,9 @@ router.post('/register', validate(registerSchema), async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', validate(loginSchema), async (req, res) => {
+router.post('/login', authLimiter, validate(loginSchema), async (req, res) => {
   const { email, password } = req.body;
-  const user = await User.findOne({ email });
+  const user = await User.findOne({ email: email.toLowerCase() });
   if (!user || !(await user.comparePassword(password))) {
     return res.status(401).json({ message: 'Invalid credentials' });
   }

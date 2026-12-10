@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { NotificationProvider } from './context/NotificationContext';
 import { ProtectedRoute, PublicOnlyRoute } from './components/shared/ProtectedRoute';
 import AppLayout from './components/shared/AppLayout';
+import { LoadingCenter } from './components/shared/Helpers';
 
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -15,22 +16,24 @@ import Submissions from './pages/Submissions';
 import SubmissionDetail from './pages/SubmissionDetail';
 import MyAppeals from './pages/MyAppeals';
 
-import AdminOverview from './pages/admin/AdminOverview';
-import AdminDashboard from './pages/admin/AdminDashboard';
-import AdminSubmissions from './pages/admin/AdminSubmissions';
-import AdminSubmissionDetail from './pages/admin/AdminSubmissionDetail';
-import AdminAppeals from './pages/admin/AdminAppeals';
-import AdminPolicy from './pages/admin/AdminPolicy';
-import AdminUsers from './pages/admin/AdminUsers';
-import AdminPolicyHistory from './pages/admin/AdminPolicyHistory';
-import AdminAuditLog from './pages/admin/AdminAuditLog';
-import AdminLiveFeed from './pages/admin/AdminLiveFeed';
+const AdminOverview = lazy(() => import('./pages/admin/AdminOverview'));
+const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
+const AdminSubmissions = lazy(() => import('./pages/admin/AdminSubmissions'));
+const AdminSubmissionDetail = lazy(() => import('./pages/admin/AdminSubmissionDetail'));
+const AdminAppeals = lazy(() => import('./pages/admin/AdminAppeals'));
+const AdminPolicy = lazy(() => import('./pages/admin/AdminPolicy'));
+const AdminUsers = lazy(() => import('./pages/admin/AdminUsers'));
+const AdminPolicyHistory = lazy(() => import('./pages/admin/AdminPolicyHistory'));
+const AdminAuditLog = lazy(() => import('./pages/admin/AdminAuditLog'));
+const AdminLiveFeed = lazy(() => import('./pages/admin/AdminLiveFeed'));
 
 function withLayout(Component, adminOnly = false) {
   return (
     <ProtectedRoute adminOnly={adminOnly}>
       <AppLayout>
-        <Component />
+        <Suspense fallback={<LoadingCenter text="Loading…" />}>
+          <Component />
+        </Suspense>
       </AppLayout>
     </ProtectedRoute>
   );

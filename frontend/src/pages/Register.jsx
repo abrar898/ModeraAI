@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { errorMessage } from '../utils/api';
 import PasswordField from '../components/shared/PasswordField';
 
 export default function Register() {
@@ -19,7 +20,7 @@ export default function Register() {
       await register(form.username, form.email, form.password);
       navigate('/dashboard');
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed');
+      setError(errorMessage(err, 'Registration failed'));
     } finally {
       setLoading(false);
     }

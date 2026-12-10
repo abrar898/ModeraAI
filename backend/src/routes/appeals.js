@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Appeal from '../models/Appeal.js';
 import Submission from '../models/Submission.js';
 import User from '../models/User.js';
@@ -10,6 +11,7 @@ import { logAudit } from '../services/auditService.js';
 import { notifyUser } from '../services/notificationService.js';
 import { emitToAdmins } from '../socket.js';
 import { buildImageUrlForIndex } from './submissions.js';
+import { restoreReputation } from '../services/reputationService.js';
 
 const router = express.Router();
 
@@ -24,6 +26,7 @@ function computeOverallOutcome(outcomes) {
 router.post('/', authenticate, validate(appealSchema), async (req, res) => {
   const { submissionId, imageIndex, justification } = req.body;
 
+  if (!mongoose.isValidObjectId(submissionId)) return res.status(404).json({ message: 'Submission not found' });
   const submission = await Submission.findById(submissionId);
   if (!submission) return res.status(404).json({ message: 'Submission not found' });
   if (submission.user.toString() !== req.user._id.toString()) {
@@ -120,17 +123,17 @@ router.get('/', authenticate, requireAdmin, async (req, res) => {
 router.patch('/:id/review', authenticate, requireAdmin, validate(appealReviewSchema), async (req, res) => {
   const { decision, adminResponse } = req.body;
 
-  const appeal = await Appeal.findById(req.params.id);
-  if (!appeal) return res.status(404).json({ message: 'Appeal not found' });
-  if (appeal.status !== 'pending') {
-    return res.status(400).json({ message: 'Appeal already reviewed' });
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: 'Appeal not found' });
+  // Claim the appeal atomically so two admins can't both review it.
+  const appeal = await Appeal.findOneAndUpdate(
+    { _id: req.params.id, status: 'pending' },
+    { status: decision, adminResponse: adminResponse || '', reviewedBy: req.user._id, reviewedAt: new Date() },
+    { new: true }
+  );
+  if (!appeal) {
+    const exists = await Appeal.exists({ _id: req.params.id });
+    return res.status(exists ? 400 : 404).json({ message: exists ? 'Appeal already reviewed' : 'Appeal not found' });
   }
-
-  appeal.status = decision;
-  appeal.adminResponse = adminResponse || '';
-  appeal.reviewedBy = req.user._id;
-  appeal.reviewedAt = new Date();
-  await appeal.save();
 
   let originalOutcome = null;
   if (decision === 'accepted') {
@@ -146,6 +149,7 @@ router.patch('/:id/review', authenticate, requireAdmin, validate(appealReviewSch
       }
       submission.overallOutcome = computeOverallOutcome(submission.images.map((img) => img.verdict.outcome));
       await submission.save();
+      if (originalOutcome) await restoreReputation(appeal.user, originalOutcome);
     }
   }
 
